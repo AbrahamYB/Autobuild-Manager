@@ -21,7 +21,7 @@ pub const ALL: &[Builtin] = &[
     builtin!("updraft", "Updraft", "A very large wind area. Jump inside it and open the glider to rise."),
     builtin!("ganondorf", "Ganondorf", "Spawns and fights. Building it crashes a PC game that lacks the crash fix."),
     builtin!("miasma-ganondorf", "Demon King Ganondorf", "Spawns and fights."),
-    builtin!("demon-dragon", "Demon Dragon", "Choosing it throws Link upward and ends the preview. How high varies a lot."),
+    builtin!("demon-dragon", "Demon Dragon", "Unreliable: choosing it throws Link, not always upward. He can end up inside terrain."),
     builtin!("three-dogs", "Three dogs", "One dog in each of the game's three coats."),
 ];
 

@@ -2,7 +2,8 @@
 * { box-sizing: border-box; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
 header { display: flex; gap: 12px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-#path { color: var(--dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#group { min-width: 0; max-width: 460px; }
+#path { min-width: 0; color: var(--dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 button, select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 6px 12px; white-space: nowrap; }
 button:enabled:hover { border-color: var(--dim); }
 button:disabled { opacity: .5; }

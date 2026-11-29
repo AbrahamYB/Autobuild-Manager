@@ -7,14 +7,23 @@ mod save;
 use base64::Engine;
 use serde::Serialize;
 use std::{
+    collections::VecDeque,
     fs,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+#[derive(Serialize)]
+struct Found {
+    slots: Vec<Slot>,
+    /// The folder was too big to search completely.
+    partial: bool,
+}
 
 #[derive(Serialize)]
 struct Slot {
     path: PathBuf,
+    group: String, // the save folder it belongs to, as shown to the user
     name: String,
     modified: u64,
     picture: Option<String>,
@@ -54,21 +63,92 @@ fn subfolders(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Save slots in a folder the user picked: the game folder, its profile or save folder, or a slot itself.
-fn find_slots(root: &Path) -> Vec<Slot> {
-    let mut places = vec![root.to_path_buf()];
-    for save in [root.join("profile").join("save"), root.join("save"), root.to_path_buf()] {
-        for child in subfolders(&save) {
-            places.extend(subfolders(&child));
-            places.push(child);
+/// Never searched: copies the game or this app set aside, and big folders that hold no saves.
+const SKIP: [&str; 12] = [
+    "autobuild-backups", "save-backup", "save-tx", "temp", "romfs", "exefs", "shader-cache", "build-cache", "build-kit",
+    "llvm", "node_modules", ".git",
+];
+const MAX_DEPTH: usize = 12; // an emulator's slot is 8 folders below its own folder
+const MAX_SEARCH: Duration = Duration::from_secs(15); // only a whole drive or user folder takes this long
+
+/// Every folder at or under `root` that holds a progress.sav, nearest first, and whether the search ran out of time.
+fn save_folders(root: &Path) -> (Vec<PathBuf>, bool) {
+    let mut queue = VecDeque::from([(root.to_path_buf(), 0)]);
+    let (mut found, start) = (Vec::new(), Instant::now());
+    while let Some((dir, depth)) = queue.pop_front() {
+        if start.elapsed() > MAX_SEARCH {
+            return (found, true);
+        }
+        if dir.join("progress.sav").is_file() {
+            found.push(dir.clone());
+        }
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            // file_type does not follow links, so a link cannot send the search in circles
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) && !SKIP.contains(&name.as_str()) {
+                if depth < MAX_DEPTH {
+                    queue.push_back((entry.path(), depth + 1));
+                }
+            }
         }
     }
-    let mut slots: Vec<Slot> = places
+    (found, false)
+}
+
+/// Whether the path runs through these folders, one inside the other.
+fn runs_through(path: &Path, folders: &[&str]) -> bool {
+    let names: Vec<_> = path.components().map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase()).collect();
+    names.windows(folders.len()).any(|w| w.iter().zip(folders).all(|(a, b)| a == b))
+}
+
+/// Ryujinx keeps each save twice, in folders `0` (committed) and `1` (working): the other copy of this slot.
+fn twin(slot: &Path) -> Option<PathBuf> {
+    if !runs_through(slot, &["bis", "user", "save"]) {
+        return None;
+    }
+    let copy = slot.parent()?;
+    let other = match copy.file_name()?.to_str()? {
+        "0" => "1",
+        "1" => "0",
+        _ => return None,
+    };
+    let twin = copy.parent()?.join(other).join(slot.file_name()?);
+    twin.join("progress.sav").is_file().then_some(twin)
+}
+
+/// The save folder a slot belongs to, relative to the chosen folder, with account ids cut short.
+fn group_label(root: &Path, slot: &Path) -> String {
+    // a progress.sav lying in the chosen folder itself has its parent outside it
+    let shown = slot.parent().and_then(|p| p.strip_prefix(root).ok()).unwrap_or(Path::new(""));
+    let names: Vec<String> = shown
+        .components()
+        .map(|c| {
+            let name = c.as_os_str().to_string_lossy();
+            if name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                format!("{}…", &name[..8])
+            } else {
+                name.into_owned()
+            }
+        })
+        .collect();
+    if names.is_empty() {
+        return "Chosen folder".into();
+    }
+    // every emulator save sits under the same folders, which only push the telling part out of view
+    names.join("/").replace("nand/user/save/0000000000000000/", "").replace("bis/user/save/", "")
+}
+
+/// Save slots anywhere in a folder the user picked: the game folder, an emulator's, saves copied from a Switch.
+fn find_slots(root: &Path) -> Found {
+    let (folders, partial) = save_folders(root);
+    let mut slots: Vec<Slot> = folders
         .into_iter()
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("slot_")))
+        // of Ryujinx's two copies only `0` is listed; an import changes both
+        .filter(|p| !(twin(p).is_some() && p.parent().and_then(Path::file_name).is_some_and(|n| n == "1")))
         .filter_map(|path| {
             let modified = fs::metadata(path.join("progress.sav")).and_then(|m| m.modified()).ok()?;
             Some(Slot {
+                group: group_label(root, &path),
                 name: path.file_name()?.to_string_lossy().into_owned(),
                 modified: millis(modified) as u64,
                 picture: save::screenshot(&path).map(|jpeg| data_url("image/jpeg", jpeg)),
@@ -77,16 +157,19 @@ fn find_slots(root: &Path) -> Vec<Slot> {
         })
         .collect();
     slots.sort_by(|a, b| a.path.cmp(&b.path));
-    slots.dedup_by(|a, b| a.path == b.path);
-    slots
+    Found { slots, partial }
 }
 
-/// The port keeps the pictures it drew in <profile>/cache/0/icon, a few folders above the slot.
+/// The pictures the game drew, a few folders above the slot: <profile>/cache/0/icon on the PC port,
+/// nand/user/save/cache/0000000000000000/icon on yuzu and its relatives.
 fn picture_folder(slot: &Path) -> Option<PathBuf> {
     slot.ancestors()
-        .map(|a| a.join("cache").join("0").join("icon"))
+        .flat_map(|a| ["0", "0000000000000000"].map(|id| a.join("cache").join(id).join("icon")))
         .find(|p| p.is_dir())
 }
+
+const EMULATORS: [&str; 7] =
+    ["eden.exe", "yuzu.exe", "citron.exe", "suyu.exe", "sudachi.exe", "torzu.exe", "ryujinx.exe"];
 
 /// Writing under a running game, or under a save the port has not finished swapping in, would be lost.
 fn blocked(slot: &Path) -> Result<(), String> {
@@ -94,12 +177,18 @@ fn blocked(slot: &Path) -> Result<(), String> {
     {
         use std::os::windows::process::CommandExt;
         let list = std::process::Command::new("tasklist")
-            .args(["/FI", "IMAGENAME eq totk.exe", "/NH"])
+            .arg("/NH")
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .output()
             .map_err(|e| format!("cannot check whether the game is running: {e}"))?;
-        if String::from_utf8_lossy(&list.stdout).to_ascii_lowercase().contains("totk.exe") {
+        let list = String::from_utf8_lossy(&list.stdout).to_ascii_lowercase();
+        let running = |name: &str| list.lines().any(|line| line.split_whitespace().next() == Some(name));
+        if running("totk.exe") {
             return Err("Close the game first (totk.exe is running).".into());
+        }
+        let emulated = runs_through(slot, &["nand", "user", "save"]) || runs_through(slot, &["bis", "user", "save"]);
+        if let Some(name) = EMULATORS.iter().find(|name| emulated && running(name)) {
+            return Err(format!("Close the emulator first ({name} is running)."));
         }
     }
     let waiting = slot
@@ -115,19 +204,23 @@ fn blocked(slot: &Path) -> Result<(), String> {
 #[tauri::command]
 async fn pick_folder() -> Option<PathBuf> {
     rfd::AsyncFileDialog::new()
-        .set_title("Choose your game folder or save folder")
+        .set_title("Choose a folder with your saves")
         .pick_folder()
         .await
         .map(|f| f.path().to_path_buf())
 }
 
 #[tauri::command]
-fn scan(folder: PathBuf) -> Result<Vec<Slot>, String> {
-    let slots = find_slots(&folder);
-    if slots.is_empty() {
-        return Err("No save slots found there. Choose the folder that holds totk.exe, or your save folder.".into());
+fn scan(folder: PathBuf) -> Result<Found, String> {
+    let found = find_slots(&folder);
+    if found.slots.is_empty() {
+        return Err(if found.partial {
+            "No saves found before the search gave up. Choose a folder closer to your saves.".into()
+        } else {
+            "No progress.sav found there. Choose a folder with your saves; unpack zipped ones first.".into()
+        });
     }
-    Ok(slots)
+    Ok(found)
 }
 
 #[tauri::command]
@@ -180,13 +273,21 @@ fn blueprint_bytes(source: &str) -> Result<Vec<u8>, String> {
 fn replace_entry(slot: PathBuf, index: usize, blueprint: String, favorite: bool) -> Result<PathBuf, String> {
     blocked(&slot)?;
     let cai = blueprint_bytes(&blueprint)?;
-    let backups = slot.parent().ok_or("bad slot folder")?.join("autobuild-backups");
-    // A build the game cannot draw gets its picture put into the game's cache; without one the game draws it.
-    let picture = match (pictures::for_parts(&save::parts(&cai)?), picture_folder(&slot)) {
-        (Some(png), Some(folder)) => pictures::install(&folder, png)?,
-        _ => -1,
-    };
-    save::replace(&slot, index, &cai, favorite, picture, &backups, millis(SystemTime::now()))
+    let stamp = millis(SystemTime::now());
+    let mut first = None;
+    for slot in std::iter::once(slot.clone()).chain(twin(&slot)) {
+        // Next to the slot folders; a save that is not in a slot folder keeps its backups inside itself.
+        let in_slot = slot.file_name().is_some_and(|n| n.to_string_lossy().starts_with("slot_"));
+        let backups = slot.parent().filter(|_| in_slot).unwrap_or(&slot).join("autobuild-backups");
+        // A build the game cannot draw gets its picture put into the game's cache; without one the game draws it.
+        let picture = match (pictures::for_parts(&save::parts(&cai)?), picture_folder(&slot)) {
+            (Some(png), Some(folder)) if save::has_pictures(&slot) => pictures::install(&folder, png)?,
+            _ => -1,
+        };
+        let backup = save::replace(&slot, index, &cai, favorite, picture, &backups, stamp)?;
+        first.get_or_insert(backup);
+    }
+    first.ok_or_else(|| "no save to change".into())
 }
 
 fn main() {
@@ -194,4 +295,46 @@ fn main() {
         .invoke_handler(tauri::generate_handler![pick_folder, scan, load_slot, pick_blueprint, builtin_blueprints, replace_entry])
         .run(tauri::generate_context!())
         .expect("the app could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_every_save_layout_once_and_skips_backups() {
+        let root = std::env::temp_dir().join(format!("autobuild-manager-find-{}", std::process::id()));
+        let place = |path: &str| {
+            let dir = root.join(path);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("progress.sav"), b"x").unwrap();
+        };
+        place("port/profile/save/fedcba98765432100123456789abcdef/slot_00");
+        place("port/profile/save-backup/slot_00");
+        place("port/profile/save/fedcba98765432100123456789abcdef/autobuild-backups/1-slot_00");
+        place("yuzu/nand/user/save/0000000000000000/0123456789ABCDEF0123456789ABCDEF/0100F2C0115B6000/slot_01");
+        place("Ryujinx/bis/user/save/0000000000000001/0/slot_00");
+        place("Ryujinx/bis/user/save/0000000000000001/1/slot_00");
+        place("switch/My backup 2026");
+        assert_eq!(group_label(&root, &root), "Chosen folder");
+        let found = find_slots(&root);
+        let listed: Vec<_> = found.slots.iter().map(|s| format!("{} | {}", s.group, s.name)).collect();
+        assert!(!found.partial);
+        assert_eq!(
+            listed,
+            [
+                "Ryujinx/0000000000000001/0 | slot_00",
+                "port/profile/save/fedcba98… | slot_00",
+                "switch | My backup 2026",
+                "yuzu/01234567…/0100F2C0115B6000 | slot_01",
+            ]
+        );
+        let ryujinx = root.join("Ryujinx/bis/user/save/0000000000000001/0/slot_00");
+        assert_eq!(twin(&ryujinx), Some(root.join("Ryujinx/bis/user/save/0000000000000001/1/slot_00")));
+        assert_eq!(twin(&root.join("switch/My backup 2026")), None);
+        let icons = root.join("yuzu/nand/user/save/cache/0000000000000000/icon");
+        fs::create_dir_all(&icons).unwrap();
+        assert_eq!(picture_folder(&found.slots[3].path), Some(icons));
+        fs::remove_dir_all(root).unwrap();
+    }
 }

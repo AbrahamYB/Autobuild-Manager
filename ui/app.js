@@ -103,21 +103,48 @@ function slotCard(s, isNewest) {
 }
 
 let folder = null;
+let slots = []; // every slot found in the chosen folder
+
+const newestOf = (list) => list.reduce((a, b) => (b.modified > a.modified ? b : a));
+
+// The slot strip shows one save folder at a time, the one that holds the chosen `slot`.
+function showSlots() {
+  const { group } = slots.find((s) => s.path === slot);
+  const shown = slots.filter((s) => s.group === group);
+  const newest = newestOf(shown);
+  $("group").value = group;
+  $("slots").replaceChildren(...shown.map((s) => slotCard(s, s === newest)));
+}
 
 // Reads the slot list again too, so a save made since shows its new picture; `keep` is the slot to stay on.
 async function openFolder(path, keep) {
-  const slots = await invoke("scan", { folder: path });
-  const newest = slots.reduce((a, b) => (b.modified > a.modified ? b : a));
+  say("Searching for saves…");
+  const found = await invoke("scan", { folder: path });
+  slots = found.slots;
   folder = path;
-  slot = slots.some((s) => s.path === keep) ? keep : newest.path;
-  $("slots").replaceChildren(...slots.map((s) => slotCard(s, s === newest)));
+  slot = slots.some((s) => s.path === keep) ? keep : newestOf(slots).path;
+  const groups = [...new Set(slots.map((s) => s.group))];
+  $("group").replaceChildren(...groups.map((g) => {
+    const count = slots.filter((s) => s.group === g).length;
+    return el("option", { value: g, textContent: `${g} (${count})` });
+  }));
+  $("group").hidden = groups.length < 2;
+  showSlots();
   $("reload").disabled = false;
   $("path").textContent = path;
   try { localStorage.setItem("folder", path); } catch {}
   if (slot !== keep) selected = null;
-  say("");
+  say(found.partial ? "This folder is very large, so some saves may be missing. Choose a folder closer to them." : "");
   await loadSlot();
 }
+
+$("group").addEventListener("change", () => {
+  slot = newestOf(slots.filter((s) => s.group === $("group").value)).path;
+  selected = null;
+  say("");
+  showSlots();
+  loadSlot();
+});
 
 $("folder").addEventListener("click", async () => {
   const chosen = await invoke("pick_folder");

@@ -73,19 +73,26 @@ pub fn screenshot(slot: &Path) -> Option<Vec<u8>> {
     jpeg.starts_with(&[0xff, 0xd8]).then(|| jpeg.to_vec())
 }
 
-fn blueprint_array(data: &[u8]) -> Result<usize, String> {
-    let at = array(data, CAI, ENTRIES * (CAI_LEN + 4))?;
-    for i in 0..ENTRIES {
-        if word(data, at + 4 + i * (CAI_LEN + 4))? as usize != CAI_LEN {
+/// Where each entry's blueprint starts. Entries are stored one after another as { u32 size, blob }; a save made
+/// before Autobuild was unlocked holds empty ones (size 0).
+fn blueprint_offsets(data: &[u8]) -> Result<Vec<Option<usize>>, String> {
+    let mut at = array(data, CAI, 0)? + 4;
+    let mut list = Vec::with_capacity(ENTRIES);
+    for _ in 0..ENTRIES {
+        let size = word(data, at)? as usize;
+        if size != 0 && size != CAI_LEN {
             return Err("Autobuild entries have an unexpected size".into());
         }
+        if at + 4 + size > data.len() {
+            return Err("save file is cut short".into());
+        }
+        list.push((size != 0).then_some(at + 4));
+        at += 4 + size;
     }
-    Ok(at)
-}
-
-fn blueprint_at(array: usize, index: usize) -> std::ops::Range<usize> {
-    let start = array + 4 + index * (CAI_LEN + 4) + 4;
-    start..start + CAI_LEN
+    if list.iter().all(Option::is_none) {
+        return Err("This save has no Autobuild entries yet. Unlock Autobuild in the game, save, then try again.".into());
+    }
+    Ok(list)
 }
 
 /// Part names of a blueprint, counted, in order of first appearance. `Ok(empty)` is an unused entry.
@@ -163,14 +170,22 @@ fn favorite_bits(progress: &[u8], at: usize) -> Result<u32, String> {
     word(progress, at + 4)
 }
 
+/// Whether the save came with the file that holds the picture numbers; a shared progress.sav may come alone.
+pub fn has_pictures(slot: &Path) -> bool {
+    slot.join(RELATED).is_file()
+}
+
 /// The slot's 30 entries in the order of the game's History list (its Favorites list keeps the same order).
 pub fn read_slot(slot: &Path) -> Result<Vec<Entry>, String> {
     let progress = load(slot, PROGRESS)?;
-    let related = load(slot, RELATED)?;
-    let blueprints = blueprint_array(&progress)?;
+    let related = has_pictures(slot).then(|| load(slot, RELATED)).transpose()?;
+    let blueprints = blueprint_offsets(&progress)?;
     let order = array(&progress, ORDER, ENTRIES * 4)?;
     let favorites = favorite_bits(&progress, array(&progress, FAVORITE, 4)?)?;
-    let pictures = array(&related, PICTURE, ENTRIES * 4)?;
+    let pictures = match &related {
+        Some(related) => Some((related, array(related, PICTURE, ENTRIES * 4)?)),
+        None => None,
+    };
     let mut entries = Vec::with_capacity(ENTRIES);
     for i in 0..ENTRIES {
         entries.push(Entry {
@@ -178,10 +193,14 @@ pub fn read_slot(slot: &Path) -> Result<Vec<Entry>, String> {
             order: word(&progress, order + 4 + i * 4)? as i32,
             favorite: favorites >> i & 1 == 1,
             // A damaged entry is shown as unreadable rather than hiding the whole slot.
-            parts: parts(&progress[blueprint_at(blueprints, i)]).unwrap_or_else(|why| {
-                vec![Part { name: format!("Unreadable: {why}"), count: 1 }]
+            parts: blueprints[i].map_or_else(Vec::new, |at| {
+                parts(&progress[at..at + CAI_LEN])
+                    .unwrap_or_else(|why| vec![Part { name: format!("Unreadable: {why}"), count: 1 }])
             }),
-            picture: word(&related, pictures + 4 + i * 4)? as i32,
+            picture: match pictures {
+                Some((related, at)) => word(related, at + 4 + i * 4)? as i32,
+                None => -1,
+            },
         });
     }
     entries.sort_by_key(|e| e.order);
@@ -206,12 +225,16 @@ pub fn replace(
         return Err("this blueprint has no parts".into());
     }
     let mut progress = load(slot, PROGRESS)?;
-    let mut related = load(slot, RELATED)?;
-    let blueprints = blueprint_array(&progress)?;
+    let mut related = has_pictures(slot).then(|| load(slot, RELATED)).transpose()?;
+    let at = blueprint_offsets(&progress)?[index]
+        .ok_or("This entry holds no data in the save yet. Choose another one.")?;
     let favorite_at = array(&progress, FAVORITE, 4)?;
     let eye_at = array(&progress, EYE, ENTRIES * 12)?;
     let aim_at = array(&progress, AIM, ENTRIES * 12)?;
-    let pictures = array(&related, PICTURE, ENTRIES * 4)?;
+    if let Some(related) = &mut related {
+        let at = array(related, PICTURE, ENTRIES * 4)? + 4 + index * 4;
+        related[at..at + 4].copy_from_slice(&picture.to_le_bytes());
+    }
 
     let mut bits = favorite_bits(&progress, favorite_at)? & !(1 << index);
     if favorite {
@@ -221,24 +244,24 @@ pub fn replace(
         bits |= 1 << index;
     }
     progress[favorite_at + 4..favorite_at + 8].copy_from_slice(&bits.to_le_bytes());
-    progress[blueprint_at(blueprints, index)].copy_from_slice(cai);
+    progress[at..at + CAI_LEN].copy_from_slice(cai);
     let (eye, aim) = camera(cai);
     for (array_at, point) in [(eye_at, eye), (aim_at, aim)] {
         let at = array_at + 4 + index * 12;
         progress[at..at + 12].copy_from_slice(&point.map(f32::to_le_bytes).concat());
     }
-    related[pictures + 4 + index * 4..pictures + 8 + index * 4].copy_from_slice(&picture.to_le_bytes());
 
     let name = slot.file_name().ok_or("bad slot folder")?.to_string_lossy();
     let backup = backups.join(format!("{stamp}-{name}"));
     fs::create_dir_all(backups).map_err(|e| format!("cannot make the backup folder: {e}"))?;
     fs::create_dir(&backup).map_err(|e| format!("cannot make the backup folder: {e}"))?;
-    for file in [PROGRESS, RELATED] {
+    let changed: Vec<_> = related.map(|data| (RELATED, data)).into_iter().chain([(PROGRESS, progress)]).collect();
+    for (file, _) in &changed {
         fs::copy(slot.join(file), backup.join(file)).map_err(|e| format!("backup of {file} failed: {e}"))?;
     }
     // Never write in place: the port hard-links unchanged save files into its own backups. A new file renamed over
     // the old name leaves those untouched, and a failed write leaves the save as it was.
-    for (file, data) in [(RELATED, related), (PROGRESS, progress)] {
+    for (file, data) in changed {
         let temp = slot.join(format!("{file}.new"));
         fs::write(&temp, data)
             .and_then(|()| fs::rename(&temp, slot.join(file)))
@@ -381,6 +404,41 @@ mod tests {
             fs::write(root.join("caption.sav"), bad).unwrap();
             assert_eq!(screenshot(&root), None);
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn works_on_a_progress_sav_that_came_alone() {
+        let root = temp("alone");
+        let slot = make_slot(&root, 0);
+        fs::remove_file(slot.join(RELATED)).unwrap();
+        assert!(read_slot(&slot).unwrap().iter().all(|e| e.picture == -1));
+        let backup = replace(&slot, 4, &blueprint(&["Fan"]), false, 900, &root.join("b"), 1).unwrap();
+        assert_eq!(read_slot(&slot).unwrap().iter().find(|e| e.index == 4).unwrap().parts[0].name, "Fan");
+        assert!(backup.join(PROGRESS).is_file() && !slot.join(RELATED).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn handles_entries_the_game_left_empty() {
+        let root = temp("empty");
+        let slot = make_slot(&root, 0);
+        // entry 0 empty, the rest full: rebuild progress.sav with one size word of 0
+        let entries = (0..ENTRIES).flat_map(|i| match i {
+            0 => 0u32.to_le_bytes().to_vec(),
+            _ => [(CAI_LEN as u32).to_le_bytes().to_vec(), blueprint(&["Old"])].concat(),
+        });
+        let others = [(ORDER, ints(0..ENTRIES as i32)), (FAVORITE, vec![0; 4]), (EYE, vec![0; ENTRIES * 12]), (AIM, vec![0; ENTRIES * 12])];
+        let progress = |blobs: Vec<u8>| sav(&[&[(CAI, blobs)][..], &others[..]].concat());
+        fs::write(slot.join(PROGRESS), progress(entries.collect())).unwrap();
+        let listed = read_slot(&slot).unwrap();
+        assert!(listed[0].parts.is_empty() && listed[1].parts[0].name == "Old");
+        assert!(replace(&slot, 0, &blueprint(&["Fan"]), false, -1, &root.join("b"), 1).unwrap_err().contains("no data"));
+        replace(&slot, 29, &blueprint(&["Fan"]), false, -1, &root.join("b"), 2).unwrap();
+        assert_eq!(read_slot(&slot).unwrap()[29].parts[0].name, "Fan");
+        // all empty: a save from before Autobuild
+        fs::write(slot.join(PROGRESS), progress(vec![0; ENTRIES * 4])).unwrap();
+        assert!(read_slot(&slot).unwrap_err().contains("Unlock Autobuild"));
         fs::remove_dir_all(root).unwrap();
     }
 

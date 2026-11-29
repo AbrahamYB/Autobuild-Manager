@@ -10,12 +10,13 @@
   <header>
     <button id="folder" type="button">Choose save folder</button>
     <button id="reload" type="button" disabled>Reload</button>
+    <select id="group" aria-label="Save folder" hidden></select>
     <span id="path"></span>
   </header>
   <ul id="slots" aria-label="Save slot"></ul>
   <main>
     <div id="lists">
-      <p id="empty">Choose the folder that holds totk.exe, or your save folder.</p>
+      <p id="empty">Choose any folder with your saves: the PC port, an emulator, or saves copied from a Switch.</p>
       <section id="favorites-section" hidden>
         <h2>Favorites <span id="favorite-count"></span></h2>
         <ul id="favorites" class="cards"></ul>
@@ -31,13 +32,13 @@
       <div id="target" class="summary">Select an entry on the left.</div>
       <h3>2. Blueprint</h3>
       <select id="builtin" aria-label="Included blueprints"><option value="">Included blueprints…</option></select>
-      <p class="note">Rebuilt versions, not the original QR codes. Tested only on PC game 1.2.1 with the crash fix.</p>
+      <p class="note">Rebuilt versions, not the original QR codes. Tested only on PC game 1.2.1 with the crash fix. The public codes they imitate stopped working in game 1.4.2.</p>
       <button id="pick" type="button">Choose your own .cai file</button>
       <div id="blueprint" class="summary">No blueprint chosen.</div>
       <label class="check"><input id="favorite" type="checkbox"> Mark as favorite</label>
       <button id="replace" type="button" class="primary" disabled>Replace entry</button>
       <p id="status" role="status"></p>
-      <p class="note">Close the game first. Both changed files are copied to <code>autobuild-backups</code> before anything is written.</p>
+      <p class="note">Close the game or emulator first. Changed files are copied to <code>autobuild-backups</code> before anything is written.</p>
     </aside>
   </main>
   <dialog id="confirm">

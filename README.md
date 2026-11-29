@@ -3,19 +3,23 @@
 A Windows app that shows a *Tears of the Kingdom* save slot's Autobuild entries the way the game lists them, and
 replaces one with a `.cai` blueprint. Rust and Tauri. Tested with TotK Recomp (the PC port), game 1.2.1.
 
-- Reads a PC port folder or a save folder and lists its slots by the picture the game's load screen shows.
+- Finds every save in the folder you choose (PC port, emulator, or copied from a Switch) and lists its slots by the
+  picture the game's load screen shows.
 - Shows favorites and history with the game's own Autobuild pictures, or the part list where there is none.
 - Imports any `.cai` file, or one of eight included builds, into the entry you pick.
 - Backs up the save files before every change.
 
 Blueprints are plain `.cai` data written into your save. The app does not patch the game or change its data.
 
-## Requirements
+## Download
 
-- Windows with WebView2 (included in Windows 11)
-- [Rust](https://rustup.rs) with the MSVC toolchain
+Get the zip from [Releases](https://github.com/AbrahamYB/Autobuild-Manager/releases/latest), unpack it and run
+`totk-autobuild-manager.exe`. It needs 64-bit Windows with WebView2 (included in Windows 11). The program is not
+code-signed, so Windows may warn before the first run.
 
-## Run
+## Build from source
+
+Needs [Rust](https://rustup.rs) with the MSVC toolchain.
 
 ```powershell
 cargo run --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
@@ -26,12 +30,30 @@ The built program is `src-tauri/target/release/totk-autobuild-manager.exe`.
 ## Use
 
 1. Close the game.
-2. Choose the folder that holds `totk.exe`, or a save folder.
-3. Pick a save slot, then the entry to replace.
+2. Choose any folder that holds your saves (see below).
+3. If it holds several save folders, pick one at the top. Pick a slot, then the entry to replace.
 4. Choose an included build or your own `.cai` file, and replace the entry.
 
-`progress.sav` and `direct_file_save_related.sav` are copied to `autobuild-backups`, next to the slot folders, before
-each change. To undo, copy those two files back into the slot. Autobuild cannot be used inside shrines.
+A save made before Autobuild was unlocked has no entries to replace; unlock it in the game and save first.
+
+Changed files are copied to `autobuild-backups`, next to the slot folders (or inside a save that is not in a
+`slot_*` folder), before each change. To undo, copy them back. Autobuild cannot be used inside shrines.
+
+## Where your saves can be
+
+The app searches the chosen folder for every folder that holds a `progress.sav`, whatever it is called.
+
+| Source | Folder to choose |
+|---|---|
+| PC port (TotK Recomp) | the folder with `totk.exe` |
+| yuzu, Eden, Citron and relatives | the emulator's user folder (for example `%APPDATA%\eden`) or the game's save folder |
+| Ryujinx | `%APPDATA%\Ryujinx` or the game's save folder; an import changes both of its copies, `0` and `1` |
+| Switch, copied with JKSV or Checkpoint | the folder holding your backups; unpack zipped backups first |
+| A shared `progress.sav` | the folder it is in |
+
+Copy the changed files back to the Switch with the same tool you used to copy them off. Changing saves on a console
+needs homebrew and carries its own risk. Emulator and Switch support has been tested on copies of save files only, not
+inside an emulator or on a console.
 
 ## Included blueprints
 
@@ -47,7 +69,7 @@ QR codes, and were tried only on TotK Recomp with game 1.2.1 and a fix for the c
 | Updraft | A very large wind area | Jump inside it and open the glider to rise |
 | Ganondorf | Ganondorf | Spawns and fights. **Building it crashes a PC port that lacks the crash fix** |
 | Demon King Ganondorf | The miasma Ganondorf | Spawns and fights |
-| Demon Dragon | The Demon Dragon | Choosing it throws Link upward and ends the preview, by a few units up to about 100 |
+| Demon Dragon | The Demon Dragon | **Unreliable.** Choosing it throws Link and ends the preview: sometimes upward (a few units up to about 100), sometimes sideways, down or into terrain |
 | Three dogs | One dog in each of the game's three coats | The preview shows all three; only one was seen after building |
 
 ## Pictures
@@ -56,7 +78,9 @@ The pictures are the game's own (`profile/cache/0/icon/Draft_NNN.png`), except f
 Importing an included build also writes the matching picture from `pictures/` into that folder (numbers 900 and up,
 never over another file) and points the entry at it. For any other blueprint the entry shows its part list while the
 game has not drawn it, or has drawn it but not saved since: scroll the Autobuild list in game, save, press Reload.
-Such an entry has no stored camera, so the app sets one from its size. Emulator saves have no picture folder.
+Such an entry has no stored camera, so the app sets one from its size.
+On yuzu-style emulators the pictures are in `nand/user/save/cache/0000000000000000/icon`; if there is no such folder
+(or the save is a copy without it) entries show part lists.
 
 ## Save format
 
