@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Autobuild Manager",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "identifier": "local.totk.autobuildmanager",
   "build": { "frontendDist": "../ui" },
   "app": {

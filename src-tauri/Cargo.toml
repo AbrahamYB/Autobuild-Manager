@@ -1,6 +1,6 @@
 [package]
 name = "totk-autobuild-manager"
-version = "0.1.0"
+version = "1.0.0"
 description = "Import Autobuild blueprints into Tears of the Kingdom saves"
 edition = "2021"
 
