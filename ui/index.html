@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Autobuild Manager</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <button id="folder" type="button">Choose save folder</button>
+    <button id="reload" type="button" disabled>Reload</button>
+    <span id="path"></span>
+  </header>
+  <ul id="slots" aria-label="Save slot"></ul>
+  <main>
+    <div id="lists">
+      <p id="empty">Choose the folder that holds totk.exe, or your save folder.</p>
+      <section id="favorites-section" hidden>
+        <h2>Favorites <span id="favorite-count"></span></h2>
+        <ul id="favorites" class="cards"></ul>
+      </section>
+      <section id="history-section" hidden>
+        <h2>History</h2>
+        <ul id="history" class="cards"></ul>
+      </section>
+    </div>
+    <aside>
+      <h2>Replace an entry</h2>
+      <h3>1. Entry to replace</h3>
+      <div id="target" class="summary">Select an entry on the left.</div>
+      <h3>2. Blueprint</h3>
+      <select id="builtin" aria-label="Included blueprints"><option value="">Included blueprints…</option></select>
+      <p class="note">Rebuilt versions, not the original QR codes. Tested only on PC game 1.2.1 with the crash fix.</p>
+      <button id="pick" type="button">Choose your own .cai file</button>
+      <div id="blueprint" class="summary">No blueprint chosen.</div>
+      <label class="check"><input id="favorite" type="checkbox"> Mark as favorite</label>
+      <button id="replace" type="button" class="primary" disabled>Replace entry</button>
+      <p id="status" role="status"></p>
+      <p class="note">Close the game first. Both changed files are copied to <code>autobuild-backups</code> before anything is written.</p>
+    </aside>
+  </main>
+  <dialog id="confirm">
+    <p id="confirm-text"></p>
+    <form method="dialog">
+      <button value="cancel">Cancel</button>
+      <button value="ok" class="primary">Replace</button>
+    </form>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>

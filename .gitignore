@@ -1,0 +1,4 @@
+/src-tauri/target/
+/src-tauri/gen/
+# local screenshot, shows a personal folder path
+/screenshot.png

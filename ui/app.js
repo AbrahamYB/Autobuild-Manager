@@ -1,0 +1,183 @@
+const invoke = window.__TAURI__.core.invoke;
+const $ = (id) => document.getElementById(id);
+let entries = [];
+let selected = null; // entry index in the save
+let blueprint = null;
+let slot = null; // path of the chosen save slot
+
+const FAVORITE_LIMIT = 8;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+// "SpObj_WindGenerator_A_01" -> "WindGenerator", "Enemy_Ganondorf_Miasma" -> "Ganondorf Miasma"
+function label(name) {
+  if (name.startsWith("Unreadable")) return name;
+  const words = name.split("_").filter((w) => !/^(\d+|[A-Z]{1,2})$/.test(w));
+  return (words.length > 1 ? words.slice(1) : words).join(" ");
+}
+
+function partList(parts) {
+  if (!parts.length) return el("p", { textContent: "Empty" });
+  return el("ul", {}, ...parts.map((p) => el("li", { textContent: `${p.count} × ${label(p.name)}`, title: p.name })));
+}
+
+function say(text, isError = false) {
+  $("status").textContent = text;
+  $("status").className = isError ? "error" : "";
+}
+
+const historyNumber = (entry) => entries.indexOf(entry) + 1;
+
+function card(entry, caption) {
+  const picture = el("div", { className: "picture" });
+  if (entry.picture) picture.append(el("img", { src: entry.picture, alt: entry.parts.map((p) => `${p.count} ${label(p.name)}`).join(", ") }));
+  else picture.append(partList(entry.parts));
+  if (entry.favorite) picture.append(el("span", { className: "star", textContent: "★", title: "Favorite" }));
+  const button = el("button", { type: "button", className: "card" }, picture, el("span", { className: "caption", textContent: caption }));
+  button.setAttribute("aria-pressed", String(entry.index === selected));
+  button.dataset.index = entry.index;
+  button.addEventListener("click", () => select(entry.index));
+  return el("li", {}, button);
+}
+
+function render() {
+  const favorites = entries.filter((e) => e.favorite);
+  $("empty").hidden = entries.length > 0;
+  $("favorites-section").hidden = $("history-section").hidden = !entries.length;
+  $("favorite-count").textContent = `${favorites.length} / ${FAVORITE_LIMIT}`;
+  $("favorites").replaceChildren(...favorites.map((e, i) => card(e, `Favorite ${i + 1}`)));
+  $("history").replaceChildren(...entries.map((e) => card(e, `History: ${historyNumber(e)}`)));
+  showTarget();
+}
+
+function showTarget() {
+  const entry = entries.find((e) => e.index === selected);
+  if (!entry) {
+    $("target").replaceChildren("Select an entry on the left.");
+  } else {
+    const preview = entry.picture ? [el("img", { src: entry.picture, alt: "" })] : [];
+    $("target").replaceChildren(el("strong", { textContent: `History: ${historyNumber(entry)}` }), ...preview, partList(entry.parts));
+  }
+  $("replace").disabled = !entry || !blueprint;
+}
+
+function select(index) {
+  selected = index;
+  for (const button of document.querySelectorAll("#lists .card")) {
+    button.setAttribute("aria-pressed", String(Number(button.dataset.index) === index));
+  }
+  $("favorite").checked = entries.find((e) => e.index === index).favorite;
+  showTarget();
+}
+
+async function loadSlot() {
+  entries = [];
+  try {
+    entries = await invoke("load_slot", { slot });
+  } catch (error) {
+    say(String(error), true);
+  }
+  render();
+}
+
+function slotCard(s, isNewest) {
+  const saved = new Date(s.modified).toLocaleString();
+  const picture = el("div", { className: "picture" });
+  picture.append(s.picture ? el("img", { src: s.picture, alt: "Where you were" }) : el("span", { textContent: "No picture" }));
+  const button = el("button", { type: "button", className: "card" }, picture,
+    el("span", { className: "caption" }, el("strong", { textContent: `${s.name}${isNewest ? " · newest" : ""}` }), el("br"), saved));
+  button.setAttribute("aria-pressed", String(s.path === slot));
+  button.addEventListener("click", () => {
+    if (s.path === slot) return;
+    for (const other of $("slots").querySelectorAll(".card")) other.setAttribute("aria-pressed", String(other === button));
+    slot = s.path;
+    selected = null;
+    say("");
+    loadSlot();
+  });
+  return el("li", {}, button);
+}
+
+let folder = null;
+
+// Reads the slot list again too, so a save made since shows its new picture; `keep` is the slot to stay on.
+async function openFolder(path, keep) {
+  const slots = await invoke("scan", { folder: path });
+  const newest = slots.reduce((a, b) => (b.modified > a.modified ? b : a));
+  folder = path;
+  slot = slots.some((s) => s.path === keep) ? keep : newest.path;
+  $("slots").replaceChildren(...slots.map((s) => slotCard(s, s === newest)));
+  $("reload").disabled = false;
+  $("path").textContent = path;
+  try { localStorage.setItem("folder", path); } catch {}
+  if (slot !== keep) selected = null;
+  say("");
+  await loadSlot();
+}
+
+$("folder").addEventListener("click", async () => {
+  const chosen = await invoke("pick_folder");
+  if (chosen) openFolder(chosen).catch((error) => say(String(error), true));
+});
+$("reload").addEventListener("click", () => openFolder(folder, slot).catch((error) => say(String(error), true)));
+
+function choose(chosen) {
+  blueprint = chosen;
+  if (chosen) {
+    const note = chosen.note ? [el("p", { textContent: chosen.note })] : [];
+    $("blueprint").replaceChildren(el("strong", { textContent: chosen.name }), ...note, partList(chosen.parts));
+  } else {
+    $("blueprint").replaceChildren("No blueprint chosen.");
+  }
+  say("");
+  showTarget();
+}
+
+let builtins = [];
+invoke("builtin_blueprints").then((list) => {
+  builtins = list;
+  $("builtin").append(...list.map((b) => el("option", { value: b.source, textContent: b.name })));
+}).catch((error) => say(String(error), true));
+
+$("builtin").addEventListener("change", () => choose(builtins.find((b) => b.source === $("builtin").value) ?? null));
+
+$("pick").addEventListener("click", async () => {
+  try {
+    const chosen = await invoke("pick_blueprint");
+    if (!chosen) return;
+    $("builtin").value = "";
+    choose(chosen);
+  } catch (error) {
+    $("builtin").value = "";
+    choose(null);
+    say(String(error), true);
+  }
+});
+
+$("replace").addEventListener("click", () => {
+  const entry = entries.find((e) => e.index === selected);
+  $("confirm-text").textContent = `Replace History: ${historyNumber(entry)} with ${blueprint.name}?`;
+  $("confirm").returnValue = "";
+  $("confirm").showModal();
+});
+
+$("confirm").addEventListener("close", async () => {
+  if ($("confirm").returnValue !== "ok") return;
+  try {
+    const backup = await invoke("replace_entry", {
+      slot, index: selected, blueprint: blueprint.source, favorite: $("favorite").checked,
+    });
+    await loadSlot();
+    say(`Done. Backup: ${backup}`);
+  } catch (error) {
+    say(String(error), true);
+  }
+});
+
+let remembered = null;
+try { remembered = localStorage.getItem("folder"); } catch {}
+if (remembered) openFolder(remembered).catch((error) => say(String(error), true));
