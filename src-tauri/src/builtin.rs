@@ -17,7 +17,7 @@ macro_rules! builtin {
 pub const ALL: &[Builtin] = &[
     builtin!("low-gravity-box", "Low gravity", "A very large invisible area. Jumps inside it last longer."),
     builtin!("bubble-generator", "Bubble generator", "The Water Temple's water tap. It keeps blowing bubbles."),
-    builtin!("epona", "Epona", "The rideable Epona on a slatted shrine panel with an apple on it. She walks around on her own. No herd appeared."),
+    builtin!("epona", "Epona herd", "One Epona appears on a slatted shrine panel, then more spawn over about 15 seconds: 19 per build."),
     builtin!("updraft", "Updraft", "A very large wind area. Jump inside it and open the glider to rise."),
     builtin!("ganondorf", "Ganondorf", "Spawns and fights. Building it crashes a PC game that lacks the crash fix."),
     builtin!("miasma-ganondorf", "Demon King Ganondorf", "Spawns and fights."),

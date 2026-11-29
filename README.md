@@ -43,7 +43,7 @@ QR codes, and were tried only on TotK Recomp with game 1.2.1 and a fix for the c
 |---|---|---|
 | Low gravity | A very large invisible low-gravity area | Jumps inside it last longer |
 | Bubble generator | The Water Temple's water tap | Keeps blowing bubbles |
-| Epona | A rideable Epona, a slatted shrine panel and an apple glued to it | She starts on the panel and walks off. Ultrahand moves the panel without her. No herd |
+| Epona herd | 19 rideable Eponas, a slatted shrine panel and an apple glued to it | One appears on the panel, then the rest spawn over about 15 seconds and roam. Ultrahand moves the panel without them |
 | Updraft | A very large wind area | Jump inside it and open the glider to rise |
 | Ganondorf | Ganondorf | Spawns and fights. **Building it crashes a PC port that lacks the crash fix** |
 | Demon King Ganondorf | The miasma Ganondorf | Spawns and fights |
