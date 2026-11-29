@@ -115,3 +115,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 An unofficial fan project, not affiliated with or endorsed by Nintendo. *The Legend of Zelda* and its game content
 belong to Nintendo; the pictures in `pictures/` are cut from in-game screenshots. Keep your own backup of your saves.
+
+## License
+
+The code is under the [MIT License](LICENSE). It does not cover Nintendo's game content, including the pictures in
+`pictures/`.
