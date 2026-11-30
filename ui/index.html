@@ -27,18 +27,22 @@
       </section>
     </div>
     <aside>
-      <h2>Replace an entry</h2>
-      <h3>1. Entry to replace</h3>
-      <div id="target" class="summary">Select an entry on the left.</div>
-      <h3>2. Blueprint</h3>
-      <select id="builtin" aria-label="Included blueprints"><option value="">Included blueprints…</option></select>
-      <p class="note">Rebuilt versions, not the original QR codes. Tested only on PC game 1.2.1 with the crash fix. The public codes they imitate stopped working in game 1.4.2.</p>
-      <button id="pick" type="button">Choose your own .cai file</button>
-      <div id="blueprint" class="summary">No blueprint chosen.</div>
-      <label class="check"><input id="favorite" type="checkbox"> Mark as favorite</label>
-      <button id="replace" type="button" class="primary" disabled>Replace entry</button>
-      <p id="status" role="status"></p>
-      <p class="note">Close the game or emulator first. Changed files are copied to <code>autobuild-backups</code> before anything is written.</p>
+      <div id="steps">
+        <h2>Replace an entry</h2>
+        <h3>1. Entry to replace</h3>
+        <div id="target" class="summary">Select an entry on the left.</div>
+        <h3>2. Blueprint</h3>
+        <select id="builtin" aria-label="Included blueprints"><option value="">Included blueprints…</option></select>
+        <button id="pick" type="button">Choose your own .cai file</button>
+        <div id="blueprint" class="summary">No blueprint chosen.</div>
+        <p class="note">Included blueprints are rebuilt versions, not the original QR codes. Tested only on PC game 1.2.1 with the crash fix. The public codes they imitate stopped working in game 1.4.2.</p>
+        <p class="note">Close the game or emulator first. Changed files are copied to <code>autobuild-backups</code> before anything is written.</p>
+      </div>
+      <div id="actions">
+        <label class="check"><input id="favorite" type="checkbox"> Mark as favorite</label>
+        <button id="replace" type="button" class="primary" disabled>Replace entry</button>
+        <p id="status" role="status"></p>
+      </div>
     </aside>
   </main>
   <dialog id="confirm">

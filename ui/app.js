@@ -85,7 +85,7 @@ async function loadSlot() {
 }
 
 function slotCard(s, isNewest) {
-  const saved = new Date(s.modified).toLocaleString();
+  const saved = new Date(s.modified).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
   const picture = el("div", { className: "picture" });
   picture.append(s.picture ? el("img", { src: s.picture, alt: "Where you were" }) : el("span", { textContent: "No picture" }));
   const button = el("button", { type: "button", className: "card" }, picture,
@@ -162,6 +162,7 @@ function choose(chosen) {
   }
   say("");
   showTarget();
+  $("blueprint").scrollIntoView({ block: "nearest" });
 }
 
 let builtins = [];
