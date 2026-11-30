@@ -3,6 +3,8 @@
 A Windows app that shows a *Tears of the Kingdom* save slot's Autobuild entries the way the game lists them, and
 replaces one with a `.cai` blueprint. Rust and Tauri. Tested with TotK Recomp (the PC port), game 1.2.1.
 
+![Demo: choosing a save folder, picking an Autobuild entry and replacing it with an included blueprint](docs/demo.webp)
+
 - Finds every save in the folder you choose (PC port, emulator, or copied from a Switch) and lists its slots by the
   picture the game's load screen shows.
 - Shows favorites and history with the game's own Autobuild pictures, or the part list where there is none.
