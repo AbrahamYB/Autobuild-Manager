@@ -9,6 +9,7 @@ replaces one with a `.cai` blueprint. Rust and Tauri. Tested with TotK Recomp (t
   picture the game's load screen shows.
 - Shows favorites and history with the game's own Autobuild pictures, or the part list where there is none.
 - Imports any `.cai` file, or one of eight included builds, into the entry you pick.
+- Saves any entry as a `.cai` file, to keep, copy to another slot or share.
 - Backs up the save files before every change.
 
 Blueprints are plain `.cai` data written into your save. The app does not patch the game or change its data.
@@ -69,6 +70,8 @@ update itself.
 2. Choose any folder that holds your saves (see below).
 3. If it holds several save folders, pick one at the top. Pick a slot, then the entry to replace.
 4. Choose an included build or your own `.cai` file, and replace the entry.
+
+To keep a build, select its entry and press **Save this build as a .cai file**. This only reads the save.
 
 A save made before Autobuild was unlocked has no entries to replace; unlock it in the game and save first.
 

@@ -207,6 +207,17 @@ pub fn read_slot(slot: &Path) -> Result<Vec<Entry>, String> {
     Ok(entries)
 }
 
+/// Entry `index` as the contents of a `.cai` file.
+pub fn export(slot: &Path, index: usize) -> Result<Vec<u8>, String> {
+    let progress = load(slot, PROGRESS)?;
+    let at = blueprint_offsets(&progress)?.get(index).copied().flatten().ok_or("This entry holds no build.")?;
+    let cai = progress[at..at + CAI_LEN].to_vec();
+    if parts(&cai)?.is_empty() {
+        return Err("This entry holds no build.".into());
+    }
+    Ok(cai)
+}
+
 /// Replaces entry `index` with `cai`. `picture` is its list picture's number, or -1 to let the game draw one.
 /// Copies both files into a new folder under `backups` first and returns it.
 pub fn replace(
@@ -416,6 +427,23 @@ mod tests {
         let backup = replace(&slot, 4, &blueprint(&["Fan"]), false, 900, &root.join("b"), 1).unwrap();
         assert_eq!(read_slot(&slot).unwrap().iter().find(|e| e.index == 4).unwrap().parts[0].name, "Fan");
         assert!(backup.join(PROGRESS).is_file() && !slot.join(RELATED).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn exports_an_entry_that_imports_again_unchanged() {
+        let root = temp("export");
+        let slot = make_slot(&root, 0);
+        let build = blueprint(&["Fan", "Stick"]);
+        replace(&slot, 3, &build, false, -1, &root.join("b"), 1).unwrap();
+        let before = fs::read(slot.join(PROGRESS)).unwrap();
+
+        let file = root.join("mine.cai");
+        fs::write(&file, export(&slot, 3).unwrap()).unwrap();
+
+        assert_eq!(fs::read(slot.join(PROGRESS)).unwrap(), before, "exporting only reads");
+        assert_eq!(read_cai(&file).unwrap().0, build);
+        assert!(export(&slot, ENTRIES).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 

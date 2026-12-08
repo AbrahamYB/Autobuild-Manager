@@ -275,6 +275,39 @@ async fn pick_folder() -> Option<PathBuf> {
         .map(|f| f.path().to_path_buf())
 }
 
+/// Saves entry `index` as a `.cai` file where the user says, and returns that file; `None` if they cancel.
+#[tauri::command]
+async fn export_entry(slot: PathBuf, index: usize, name: String) -> Result<Option<PathBuf>, String> {
+    let cai = save::export(&slot, index)?;
+    let Some(chosen) = rfd::AsyncFileDialog::new()
+        .set_title("Save the blueprint")
+        .add_filter("Autobuild blueprint", &["cai", "CAI"])
+        .set_file_name(name)
+        .save_file()
+        .await
+    else {
+        return Ok(None);
+    };
+    let file = cai_path(chosen.path())?;
+    fs::write(&file, cai).map_err(|e| format!("cannot save {}: {e}", file.display()))?;
+    Ok(Some(file))
+}
+
+/// The dialog's choice, made to end in `.cai`: importing shows only such files, and no save file gets overwritten.
+fn cai_path(chosen: &Path) -> Result<PathBuf, String> {
+    if chosen.extension().is_some_and(|e| e.eq_ignore_ascii_case("cai")) {
+        return Ok(chosen.to_path_buf());
+    }
+    let mut name = chosen.as_os_str().to_owned();
+    name.push(".cai");
+    let file = PathBuf::from(name);
+    // the dialog asked about replacing the name as typed, not this one
+    if file.exists() {
+        return Err(format!("{} already exists. Choose another name.", file.display()));
+    }
+    Ok(file)
+}
+
 // (async): off the window's thread, which a long search or a slow drive would otherwise freeze
 #[tauri::command(async)]
 fn scan(folder: PathBuf) -> Result<Found, String> {
@@ -397,7 +430,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            pick_folder, scan, load_slot, pick_blueprint, builtin_blueprints, replace_entry, check_update, install_update
+            pick_folder, scan, load_slot, pick_blueprint, builtin_blueprints, replace_entry, export_entry, check_update, install_update
         ])
         .run(tauri::generate_context!())
         .expect("the app could not start");
@@ -406,6 +439,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_exported_file_always_ends_in_cai() {
+        let dir = std::env::temp_dir().join(format!("autobuild-manager-cai-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(cai_path(&dir.join("a.CAI")).unwrap(), dir.join("a.CAI"));
+        assert_eq!(cai_path(&dir.join("progress.sav")).unwrap(), dir.join("progress.sav.cai"));
+        fs::write(dir.join("kept.cai"), "mine").unwrap();
+        assert!(cai_path(&dir.join("kept")).unwrap_err().contains("already exists"));
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn recognizes_a_running_game_or_emulator_however_it_was_started() {

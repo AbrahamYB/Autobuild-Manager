@@ -63,6 +63,7 @@ function showTarget() {
     $("target").replaceChildren(el("strong", { textContent: `History: ${historyNumber(entry)}` }), ...preview, partList(entry.parts));
   }
   $("replace").disabled = !entry || !blueprint;
+  $("export").hidden = !entry?.parts.length || entry.parts[0].name.startsWith("Unreadable");
 }
 
 function select(index) {
@@ -199,6 +200,19 @@ $("pick").addEventListener("click", async () => {
   } catch (error) {
     $("builtin").value = "";
     choose(null);
+    say(String(error), true);
+  }
+});
+
+$("export").addEventListener("click", async () => {
+  const entry = entries.find((e) => e.index === selected);
+  // the file is suggested by its parts: "Wheel Stick.cai"
+  const name = [...new Set(entry.parts.map((p) => label(p.name)))].slice(0, 3).join(" ").replace(/[^\p{L}\p{N} -]+/gu, " ").trim();
+  say("");
+  try {
+    const file = await invoke("export_entry", { slot, index: entry.index, name: `${name || "Autobuild"}.cai` });
+    if (file) say(`Saved: ${file}`);
+  } catch (error) {
     say(String(error), true);
   }
 });
