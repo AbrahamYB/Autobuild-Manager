@@ -74,13 +74,21 @@ function select(index) {
   showTarget();
 }
 
+// Reading and searching run in the background, so a reply for a slot or folder since left behind is dropped.
 async function loadSlot() {
+  const wanted = slot;
   entries = [];
+  $("favorites").replaceChildren();
+  $("history").replaceChildren();
+  showTarget();
+  let list = [];
   try {
-    entries = await invoke("load_slot", { slot });
+    list = await invoke("load_slot", { slot: wanted });
   } catch (error) {
-    say(String(error), true);
+    if (wanted === slot) say(String(error), true);
   }
+  if (wanted !== slot) return;
+  entries = list;
   render();
 }
 
@@ -104,6 +112,7 @@ function slotCard(s, isNewest) {
 
 let folder = null;
 let slots = []; // every slot found in the chosen folder
+let search = 0; // number of the latest folder search
 
 const newestOf = (list) => list.reduce((a, b) => (b.modified > a.modified ? b : a));
 
@@ -119,7 +128,15 @@ function showSlots() {
 // Reads the slot list again too, so a save made since shows its new picture; `keep` is the slot to stay on.
 async function openFolder(path, keep) {
   say("Searching for saves…");
-  const found = await invoke("scan", { folder: path });
+  const mine = ++search;
+  let found;
+  try {
+    found = await invoke("scan", { folder: path });
+  } catch (error) {
+    if (mine === search) throw error;
+    return;
+  }
+  if (mine !== search) return;
   slots = found.slots;
   folder = path;
   slot = slots.some((s) => s.path === keep) ? keep : newestOf(slots).path;
@@ -195,6 +212,7 @@ $("replace").addEventListener("click", () => {
 
 $("confirm").addEventListener("close", async () => {
   if ($("confirm").returnValue !== "ok") return;
+  $("replace").disabled = true;
   try {
     const backup = await invoke("replace_entry", {
       slot, index: selected, blueprint: blueprint.source, favorite: $("favorite").checked,
@@ -202,6 +220,7 @@ $("confirm").addEventListener("close", async () => {
     await loadSlot();
     say(`Done. Backup: ${backup}`);
   } catch (error) {
+    showTarget();
     say(String(error), true);
   }
 });

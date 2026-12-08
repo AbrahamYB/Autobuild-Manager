@@ -10,6 +10,7 @@ use std::{
     collections::{HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -273,7 +274,8 @@ async fn pick_folder() -> Option<PathBuf> {
         .map(|f| f.path().to_path_buf())
 }
 
-#[tauri::command]
+// (async): off the window's thread, which a long search or a slow drive would otherwise freeze
+#[tauri::command(async)]
 fn scan(folder: PathBuf) -> Result<Found, String> {
     let found = find_slots(&folder);
     if found.slots.is_empty() {
@@ -286,7 +288,7 @@ fn scan(folder: PathBuf) -> Result<Found, String> {
     Ok(found)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn load_slot(slot: PathBuf) -> Result<Vec<Entry>, String> {
     let pictures = picture_folder(&slot);
     Ok(save::read_slot(&slot)?
@@ -332,8 +334,16 @@ fn blueprint_bytes(source: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-#[tauri::command]
+/// Held while a save is being written, so two imports cannot interleave.
+static WRITING: Mutex<()> = Mutex::new(());
+
+fn writing() -> MutexGuard<'static, ()> {
+    WRITING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[tauri::command(async)]
 fn replace_entry(slot: PathBuf, index: usize, blueprint: String, favorite: bool) -> Result<PathBuf, String> {
+    let _writing = writing();
     blocked(&slot)?;
     let cai = blueprint_bytes(&blueprint)?;
     let stamp = millis(SystemTime::now());
