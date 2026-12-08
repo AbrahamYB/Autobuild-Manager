@@ -1,0 +1,77 @@
+# A tag like v1.2.0 builds both platforms and publishes the release that installed copies update from.
+# Run by hand, it only builds, so the files can be tried first.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+
+jobs:
+  linux:
+    # the oldest system with WebKitGTK 4.1: an AppImage runs on its glibc and anything newer
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag matches the app version
+        if: github.ref_type == 'tag'
+        run: test "v$(jq -r .version src-tauri/tauri.conf.json)" = "$GITHUB_REF_NAME"
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf file xdg-utils
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: npx --yes @tauri-apps/cli@2.13.0 build --bundles appimage
+      - run: |
+          mkdir out
+          cp src-tauri/target/release/bundle/appimage/*.AppImage out/Autobuild-Manager-x86_64.AppImage
+          cp src-tauri/target/release/bundle/appimage/*.AppImage.sig out/Autobuild-Manager-x86_64.AppImage.sig
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: out
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: npx --yes @tauri-apps/cli@2.13.0 build --bundles nsis
+      - shell: bash
+        run: |
+          mkdir out
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe out/Autobuild-Manager-windows-x64-setup.exe
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe.sig out/Autobuild-Manager-windows-x64-setup.exe.sig
+          7z a out/Autobuild-Manager-windows-x64.zip ./src-tauri/target/release/totk-autobuild-manager.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: out
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+      - name: Write the update manifest
+        run: |
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          jq -n --arg version "${GITHUB_REF_NAME#v}" --arg url "$url" \
+            --rawfile linux out/Autobuild-Manager-x86_64.AppImage.sig \
+            --rawfile windows out/Autobuild-Manager-windows-x64-setup.exe.sig \
+            '{version: $version, platforms: {
+               "linux-x86_64": {url: "\($url)/Autobuild-Manager-x86_64.AppImage", signature: $linux},
+               "windows-x86_64": {url: "\($url)/Autobuild-Manager-windows-x64-setup.exe", signature: $windows}}}' \
+            > out/latest.json
+          rm out/*.sig
+      # everything is attached in one step, so "latest" never points at half a release
+      - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Autobuild Manager ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
