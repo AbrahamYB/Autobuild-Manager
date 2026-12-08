@@ -7,7 +7,7 @@ mod save;
 use base64::Engine;
 use serde::Serialize;
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -63,33 +63,62 @@ fn subfolders(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Never searched: copies the game or this app set aside, and big folders that hold no saves.
-const SKIP: [&str; 12] = [
+/// Never searched: copies the game or this app set aside, big folders that hold no saves, and Wine's drive links.
+const SKIP: [&str; 19] = [
     "autobuild-backups", "save-backup", "save-tx", "temp", "romfs", "exefs", "shader-cache", "build-cache", "build-kit",
-    "llvm", "node_modules", ".git",
+    "llvm", "node_modules", ".git", ".setup-temp", ".cache", ".cargo", ".rustup", ".gradle", ".npm", "dosdevices",
 ];
 const MAX_DEPTH: usize = 12; // an emulator's slot is 8 folders below its own folder
 const MAX_SEARCH: Duration = Duration::from_secs(15); // only a whole drive or user folder takes this long
 
+struct Folder {
+    /// As reached from the chosen folder, which may be through links: what the user is shown.
+    shown: PathBuf,
+    /// Where it really is: what is read and written, and what tells an emulator's save apart.
+    real: PathBuf,
+}
+
+/// Linux setups link save folders together (EmuDeck on the Steam Deck does), so links are followed there.
+fn resolve(path: &Path) -> PathBuf {
+    if cfg!(unix) {
+        fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    }
+}
+
 /// Every folder at or under `root` that holds a progress.sav, nearest first, and whether the search ran out of time.
-fn save_folders(root: &Path) -> (Vec<PathBuf>, bool) {
-    let mut queue = VecDeque::from([(root.to_path_buf(), 0)]);
-    let (mut found, start) = (Vec::new(), Instant::now());
+fn save_folders(root: &Path) -> (Vec<Folder>, bool) {
+    let top = resolve(root);
+    let mut queue = VecDeque::from([(Folder { shown: root.to_path_buf(), real: top.clone() }, 0)]);
+    let (mut found, mut seen, start) = (Vec::new(), HashSet::new(), Instant::now());
     while let Some((dir, depth)) = queue.pop_front() {
         if start.elapsed() > MAX_SEARCH {
             return (found, true);
         }
-        if dir.join("progress.sav").is_file() {
-            found.push(dir.clone());
+        // links can reach a folder twice, or lead in circles
+        if !seen.insert(dir.real.clone()) {
+            continue;
         }
-        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
-            // file_type does not follow links, so a link cannot send the search in circles
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if entry.file_type().is_ok_and(|t| t.is_dir()) && !SKIP.contains(&name.as_str()) {
-                if depth < MAX_DEPTH {
-                    queue.push_back((entry.path(), depth + 1));
-                }
+        for entry in fs::read_dir(&dir.real).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            let link = cfg!(unix) && kind.is_symlink();
+            if depth >= MAX_DEPTH || !(kind.is_dir() || link) {
+                continue;
             }
+            let name = entry.file_name();
+            if SKIP.contains(&name.to_string_lossy().to_ascii_lowercase().as_str()) {
+                continue;
+            }
+            let real = if link { resolve(&entry.path()) } else { entry.path() };
+            // a link to a folder above the chosen one would search far outside it
+            if link && (!real.is_dir() || top.starts_with(&real)) {
+                continue;
+            }
+            queue.push_back((Folder { shown: dir.shown.join(name), real }, depth + 1));
+        }
+        if dir.real.join("progress.sav").is_file() {
+            found.push(dir);
         }
     }
     (found, false)
@@ -140,23 +169,26 @@ fn group_label(root: &Path, slot: &Path) -> String {
 
 /// Save slots anywhere in a folder the user picked: the game folder, an emulator's, saves copied from a Switch.
 fn find_slots(root: &Path) -> Found {
-    let (folders, partial) = save_folders(root);
-    let mut slots: Vec<Slot> = folders
+    let (mut folders, partial) = save_folders(root);
+    // by the path shown: a linked folder keeps its place among its neighbours
+    folders.sort_by(|a, b| a.shown.cmp(&b.shown));
+    let slots = folders
         .into_iter()
         // of Ryujinx's two copies only `0` is listed; an import changes both
-        .filter(|p| !(twin(p).is_some() && p.parent().and_then(Path::file_name).is_some_and(|n| n == "1")))
-        .filter_map(|path| {
+        .filter(|f| !(twin(&f.real).is_some() && f.real.parent().and_then(Path::file_name).is_some_and(|n| n == "1")))
+        // a path that is not text cannot be handed to the window, and would fail the whole list
+        .filter(|f| f.real.to_str().is_some())
+        .filter_map(|Folder { shown, real: path }| {
             let modified = fs::metadata(path.join("progress.sav")).and_then(|m| m.modified()).ok()?;
             Some(Slot {
-                group: group_label(root, &path),
-                name: path.file_name()?.to_string_lossy().into_owned(),
+                group: group_label(root, &shown),
+                name: shown.file_name()?.to_string_lossy().into_owned(),
                 modified: millis(modified) as u64,
                 picture: save::screenshot(&path).map(|jpeg| data_url("image/jpeg", jpeg)),
                 path,
             })
         })
         .collect();
-    slots.sort_by(|a, b| a.path.cmp(&b.path));
     Found { slots, partial }
 }
 
@@ -273,7 +305,7 @@ fn load_slot(slot: PathBuf) -> Result<Vec<Entry>, String> {
 async fn pick_blueprint() -> Result<Option<Blueprint>, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title("Choose a blueprint")
-        .add_filter("Autobuild blueprint", &["cai"])
+        .add_filter("Autobuild blueprint", &["cai", "CAI"]) // Linux filters are case-sensitive
         .pick_file()
         .await
     else {
@@ -353,6 +385,37 @@ mod tests {
     fn lists_this_test_among_the_running_programs() {
         let me = program_name(&std::env::current_exe().unwrap().to_string_lossy());
         assert!(running_programs().unwrap().contains(&me));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn follows_linked_save_folders_once_without_going_in_circles() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("autobuild-manager-links-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let base = fs::canonicalize(base).unwrap();
+        let real = base.join("eden/nand/user/save/0000000000000000/slot_00");
+        let chosen = base.join("Emulation/saves");
+        fs::create_dir_all(&real).unwrap();
+        fs::create_dir_all(chosen.join("eden")).unwrap();
+        fs::write(real.join("progress.sav"), b"x").unwrap();
+        symlink(base.join("eden/nand/user/save"), chosen.join("eden/saves")).unwrap();
+        symlink(base.join("eden/nand/user/save"), chosen.join("eden/again")).unwrap();
+        symlink(&base, chosen.join("up")).unwrap();
+        symlink(&chosen, chosen.join("eden/loop")).unwrap();
+        symlink(base.join("gone"), chosen.join("broken")).unwrap();
+        let found = find_slots(&chosen);
+        assert!(!found.partial);
+        assert_eq!(found.slots.len(), 1);
+        // listed by where it was reached, though its real path sorts before this neighbour's
+        let neighbour = chosen.join("a/slot_00");
+        fs::create_dir_all(&neighbour).unwrap();
+        fs::write(neighbour.join("progress.sav"), b"x").unwrap();
+        assert_eq!(find_slots(&chosen).slots.iter().map(|s| s.path.clone()).collect::<Vec<_>>(), [neighbour, real.clone()]);
+        // the real path is kept, so a running emulator is still noticed
+        assert_eq!(found.slots[0].path, real);
+        assert!(found.slots[0].group.starts_with("eden/"), "{}", found.slots[0].group);
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
