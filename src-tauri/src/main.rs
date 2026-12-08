@@ -322,6 +322,11 @@ fn replace_entry(slot: PathBuf, index: usize, blueprint: String, favorite: bool)
 }
 
 fn main() {
+    // With NVIDIA's driver WebKitGTK's DMA-BUF renderer leaves the window blank. Set before any thread starts.
+    #[cfg(target_os = "linux")]
+    if Path::new("/proc/driver/nvidia").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![pick_folder, scan, load_slot, pick_blueprint, builtin_blueprints, replace_entry])
         .run(tauri::generate_context!())
