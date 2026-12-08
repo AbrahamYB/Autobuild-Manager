@@ -168,26 +168,57 @@ fn picture_folder(slot: &Path) -> Option<PathBuf> {
         .find(|p| p.is_dir())
 }
 
-const EMULATORS: [&str; 7] =
-    ["eden.exe", "yuzu.exe", "citron.exe", "suyu.exe", "sudachi.exe", "torzu.exe", "ryujinx.exe"];
+const EMULATORS: [&str; 8] = ["eden", "yuzu", "citron", "suyu", "sudachi", "torzu", "ryujinx", "ryujinx.ava"];
+
+/// Lowercase file name of a program, from a path with either kind of separator (Wine and Proton report Windows ones).
+fn program_name(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_ascii_lowercase()
+}
+
+/// Whether a running program is `wanted`: the program itself, its .exe, or an AppImage of it (Eden-Linux.AppImage).
+fn is_program(name: &str, wanted: &str) -> bool {
+    name.strip_suffix(".exe").unwrap_or(name) == wanted
+        || name.strip_suffix(".appimage").is_some_and(|n| n.strip_prefix(wanted).is_some_and(|rest| !rest.starts_with(char::is_alphabetic)))
+}
+
+#[cfg(windows)]
+fn running_programs() -> Result<Vec<String>, String> {
+    use std::os::windows::process::CommandExt;
+    let list = std::process::Command::new("tasklist")
+        .arg("/NH")
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .output()
+        .map_err(|e| format!("cannot check whether the game is running: {e}"))?;
+    let list = String::from_utf8_lossy(&list.stdout);
+    Ok(list.lines().filter_map(|line| line.split_whitespace().next()).map(program_name).collect())
+}
+
+#[cfg(not(windows))]
+fn running_programs() -> Result<Vec<String>, String> {
+    let processes = fs::read_dir("/proc").map_err(|e| format!("cannot check whether the game is running: {e}"))?;
+    let mut names = Vec::new();
+    for process in processes.flatten().map(|p| p.path()) {
+        // the first argument is the full program path; comm is a name cut at 15 bytes, which Wine sets to the .exe
+        if let Ok(line) = fs::read(process.join("cmdline")) {
+            let first = line.split(|&b| b == 0).next().unwrap_or_default();
+            names.push(program_name(&String::from_utf8_lossy(first)));
+        }
+        if let Ok(comm) = fs::read_to_string(process.join("comm")) {
+            names.push(program_name(comm.trim_end()));
+        }
+    }
+    Ok(names)
+}
 
 /// Writing under a running game, or under a save the port has not finished swapping in, would be lost.
 fn blocked(slot: &Path) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let list = std::process::Command::new("tasklist")
-            .arg("/NH")
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-            .output()
-            .map_err(|e| format!("cannot check whether the game is running: {e}"))?;
-        let list = String::from_utf8_lossy(&list.stdout).to_ascii_lowercase();
-        let running = |name: &str| list.lines().any(|line| line.split_whitespace().next() == Some(name));
-        if running("totk.exe") {
-            return Err("Close the game first (totk.exe is running).".into());
-        }
-        let emulated = runs_through(slot, &["nand", "user", "save"]) || runs_through(slot, &["bis", "user", "save"]);
-        if let Some(name) = EMULATORS.iter().find(|name| emulated && running(name)) {
+    let running = running_programs()?;
+    let find = |wanted: &str| running.iter().find(|name| is_program(name, wanted));
+    if find("totk").is_some() {
+        return Err("Close the game first (totk is running).".into());
+    }
+    if runs_through(slot, &["nand", "user", "save"]) || runs_through(slot, &["bis", "user", "save"]) {
+        if let Some(name) = EMULATORS.iter().find_map(|wanted| find(wanted)) {
             return Err(format!("Close the emulator first ({name} is running)."));
         }
     }
@@ -300,6 +331,24 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_a_running_game_or_emulator_however_it_was_started() {
+        let running = |path: &str, wanted: &str| is_program(&program_name(path), wanted);
+        assert!(running("Z:\\games\\TotK\\totk.exe", "totk"));
+        assert!(running("/usr/bin/eden", "eden"));
+        assert!(running("/home/a/Apps/Eden-Linux-v0.0.3-amd64.AppImage", "eden"));
+        assert!(running("Ryujinx.exe", "ryujinx"));
+        assert!(!running("/usr/bin/totk-autobuild-manager", "totk"));
+        assert!(!running("/home/a/Edentity.AppImage", "eden"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn lists_this_test_among_the_running_programs() {
+        let me = program_name(&std::env::current_exe().unwrap().to_string_lossy());
+        assert!(running_programs().unwrap().contains(&me));
+    }
 
     #[test]
     fn finds_every_save_layout_once_and_skips_backups() {
