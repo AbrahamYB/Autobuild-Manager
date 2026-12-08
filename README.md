@@ -19,8 +19,6 @@ Blueprints are plain `.cai` data written into your save. The app does not patch 
 
 ### Linux
 
-Linux builds start with release 1.1.
-
 Open a terminal (Konsole in SteamOS Desktop Mode), paste this and press Enter:
 
 ```
@@ -58,7 +56,7 @@ it, checks its signature and restarts. On Windows this runs the installer, also 
 Needs [Rust](https://rustup.rs): on Windows with the MSVC toolchain, on Linux with the
 [Tauri system packages](https://tauri.app/start/prerequisites/#linux).
 
-```powershell
+```sh
 cargo run --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
 ```
 
@@ -86,9 +84,9 @@ follows linked folders too, such as those EmuDeck makes.
 
 | Source | Folder to choose |
 |---|---|
-| PC port (TotK Recomp) | the folder with `totk.exe` (`totk` on Linux) |
-| yuzu, Eden, Citron and relatives | the emulator's user folder (for example `%APPDATA%\eden`) or the game's save folder |
-| Ryujinx | `%APPDATA%\Ryujinx` or the game's save folder; an import changes both of its copies, `0` and `1` |
+| PC port (TotK Recomp) | the folder with `totk.exe` (Windows) or `totk` (Linux) |
+| yuzu, Eden, Citron and relatives | the emulator's user folder (for example `%APPDATA%\eden` or `~/.local/share/eden`) or the game's save folder |
+| Ryujinx | `%APPDATA%\Ryujinx`, `~/.config/Ryujinx` or the game's save folder; an import changes both of its copies, `0` and `1` |
 | Switch, copied with JKSV or Checkpoint | the folder holding your backups; unpack zipped backups first |
 | A shared `progress.sav` | the folder it is in |
 
@@ -149,7 +147,7 @@ Inside a `.cai` blueprint:
 
 ## Test
 
-```powershell
+```sh
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
@@ -158,7 +156,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ## Release
 
 Set the new version in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, run `cargo test` to refresh `Cargo.lock`,
-commit, then push a tag such as `v1.2.0`. GitHub Actions builds both platforms and publishes the release, and installed
+commit, then push a tag. The app's version has three numbers (`1.2.0`) and the tag drops a final `.0` (`v1.2`; a fix
+`1.2.1` is tagged `v1.2.1`). GitHub Actions builds both platforms and publishes the release, and installed
 copies offer it.
 
 Updates are signed with a private key held in the repository secret `TAURI_SIGNING_PRIVATE_KEY`. Keep a copy of the key:
