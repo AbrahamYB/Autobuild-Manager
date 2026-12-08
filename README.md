@@ -1,6 +1,6 @@
 # Autobuild Manager
 
-A Windows app that shows a *Tears of the Kingdom* save slot's Autobuild entries the way the game lists them, and
+A Windows and Linux app that shows a *Tears of the Kingdom* save slot's Autobuild entries the way the game lists them, and
 replaces one with a `.cai` blueprint. Rust and Tauri. Tested with TotK Recomp (the PC port), game 1.2.1.
 
 ![Demo: choosing a save folder, picking an Autobuild entry and replacing it with an included blueprint](docs/demo.avif)
@@ -13,21 +13,55 @@ replaces one with a `.cai` blueprint. Rust and Tauri. Tested with TotK Recomp (t
 
 Blueprints are plain `.cai` data written into your save. The app does not patch the game or change its data.
 
-## Download
+## Install
 
-Get the zip from [Releases](https://github.com/AbrahamYB/Autobuild-Manager/releases/latest), unpack it and run
-`totk-autobuild-manager.exe`. It needs 64-bit Windows with WebView2 (included in Windows 11). The program is not
-code-signed, so Windows may warn before the first run.
+### Linux
+
+Linux builds start with release 1.1.
+
+Open a terminal (Konsole in SteamOS Desktop Mode), paste this and press Enter:
+
+```
+curl -fsSL https://raw.githubusercontent.com/AbrahamYB/Autobuild-Manager/main/install.sh | sh
+```
+
+Autobuild Manager then appears in your application menu. It is an AppImage installed in your home folder, so it needs no
+root password and works on read-only systems such as SteamOS. It is made for 64-bit x86 distributions with glibc 2.35
+or newer (Arch, CachyOS, SteamOS, Fedora, Debian 12, Ubuntu 22.04, openSUSE and relatives). It does not run on musl
+systems, and NixOS needs `appimage-run`. On SteamOS use it in Desktop Mode. The folder and file dialogs come from the
+desktop's portal (`xdg-desktop-portal`), which KDE and GNOME include.
+
+To do without the script, download `Autobuild-Manager-x86_64.AppImage` from
+[Releases](https://github.com/AbrahamYB/Autobuild-Manager/releases/latest), mark it executable and open it. To
+uninstall:
+
+```
+curl -fsSL https://raw.githubusercontent.com/AbrahamYB/Autobuild-Manager/main/install.sh | sh -s -- --uninstall
+```
+
+### Windows
+
+Get the setup program or the zip from [Releases](https://github.com/AbrahamYB/Autobuild-Manager/releases/latest). It
+needs 64-bit Windows with WebView2 (included in Windows 11). The program is not code-signed, so Windows may warn before
+the first run.
+
+### Updates
+
+From version 1.1 the app looks for a newer release when it starts and shows an **Update** button. One click downloads
+it, checks its signature and restarts. On Windows this runs the installer, also for a copy started from the zip. Version
+1.0 has to be replaced by hand once.
 
 ## Build from source
 
-Needs [Rust](https://rustup.rs) with the MSVC toolchain.
+Needs [Rust](https://rustup.rs): on Windows with the MSVC toolchain, on Linux with the
+[Tauri system packages](https://tauri.app/start/prerequisites/#linux).
 
 ```powershell
 cargo run --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
 ```
 
-The built program is `src-tauri/target/release/totk-autobuild-manager.exe`.
+The built program is `src-tauri/target/release/totk-autobuild-manager` (`.exe` on Windows). A source build does not
+update itself.
 
 ## Use
 
@@ -43,15 +77,19 @@ Changed files are copied to `autobuild-backups`, next to the slot folders (or in
 
 ## Where your saves can be
 
-The app searches the chosen folder for every folder that holds a `progress.sav`, whatever it is called.
+The app searches the chosen folder for every folder that holds a `progress.sav`, whatever it is called. On Linux it
+follows linked folders too, such as those EmuDeck makes.
 
 | Source | Folder to choose |
 |---|---|
-| PC port (TotK Recomp) | the folder with `totk.exe` |
+| PC port (TotK Recomp) | the folder with `totk.exe` (`totk` on Linux) |
 | yuzu, Eden, Citron and relatives | the emulator's user folder (for example `%APPDATA%\eden`) or the game's save folder |
 | Ryujinx | `%APPDATA%\Ryujinx` or the game's save folder; an import changes both of its copies, `0` and `1` |
 | Switch, copied with JKSV or Checkpoint | the folder holding your backups; unpack zipped backups first |
 | A shared `progress.sav` | the folder it is in |
+
+On Linux the emulator folders are usually `~/.local/share/eden` (or `yuzu`, `citron`), `~/.config/Ryujinx`, or under
+`~/.var/app` for Flatpak emulators. These are hidden: press Ctrl+H in the folder dialog, or type the path.
 
 Copy the changed files back to the Switch with the same tool you used to copy them off. Changing saves on a console
 needs homebrew and carries its own risk. Emulator and Switch support has been tested on copies of save files only, not
@@ -112,6 +150,15 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
 `TOTK_SLOT=<slot folder>` makes the `real_slot` test read that slot (`-- --nocapture` prints it).
+
+## Release
+
+Set the new version in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, run `cargo test` to refresh `Cargo.lock`,
+commit, then push a tag such as `v1.2.0`. GitHub Actions builds both platforms and publishes the release, and installed
+copies offer it.
+
+Updates are signed with a private key held in the repository secret `TAURI_SIGNING_PRIVATE_KEY`. Keep a copy of the key:
+without it, installed copies cannot be updated.
 
 ## Disclaimer
 
