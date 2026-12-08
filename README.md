@@ -8,7 +8,8 @@ replaces one with a `.cai` blueprint. Rust and Tauri. Tested with TotK Recomp (t
 - Finds every save in the folder you choose (PC port, emulator, or copied from a Switch) and lists its slots by the
   picture the game's load screen shows.
 - Shows favorites and history with the game's own Autobuild pictures, or the part list where there is none.
-- Imports any `.cai` file, or one of eight included builds, into the entry you pick.
+- Imports a `.cai` file or a build site's `.txt` export, chosen or dropped on the window, or one of eight included
+  builds, into the entry you pick.
 - Saves any entry as a `.cai` file, to keep, copy to another slot or share.
 - Backs up the save files before every change.
 
@@ -69,7 +70,7 @@ update itself.
 1. Close the game.
 2. Choose any folder that holds your saves (see below).
 3. If it holds several save folders, pick one at the top. Pick a slot, then the entry to replace.
-4. Choose an included build or your own `.cai` file, and replace the entry.
+4. Choose an included build or your own `.cai` or `.txt` file (or drop it on the window), and replace the entry.
 
 To keep a build, select its entry and press **Save this build as a .cai file**. This only reads the save.
 

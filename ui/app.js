@@ -191,9 +191,10 @@ invoke("builtin_blueprints").then((list) => {
 
 $("builtin").addEventListener("change", () => choose(builtins.find((b) => b.source === $("builtin").value) ?? null));
 
-$("pick").addEventListener("click", async () => {
+// `load` gives a blueprint, or null when the user cancels.
+async function useFile(load) {
   try {
-    const chosen = await invoke("pick_blueprint");
+    const chosen = await load();
     if (!chosen) return;
     $("builtin").value = "";
     choose(chosen);
@@ -202,6 +203,14 @@ $("pick").addEventListener("click", async () => {
     choose(null);
     say(String(error), true);
   }
+}
+
+$("pick").addEventListener("click", () => useFile(() => invoke("pick_blueprint")));
+
+window.__TAURI__.event.listen("tauri://drag-drop", ({ payload }) => {
+  const path = payload.paths.find((p) => /\.(cai|txt)$/i.test(p)) ?? payload.paths[0];
+  // not while the confirmation names the blueprint it is about to write
+  if (path && !$("confirm").open) useFile(() => invoke("open_blueprint", { path }));
 });
 
 $("export").addEventListener("click", async () => {

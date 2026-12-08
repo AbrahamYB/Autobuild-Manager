@@ -339,16 +339,20 @@ fn load_slot(slot: PathBuf) -> Result<Vec<Entry>, String> {
 
 #[tauri::command]
 async fn pick_blueprint() -> Result<Option<Blueprint>, String> {
-    let Some(file) = rfd::AsyncFileDialog::new()
+    let file = rfd::AsyncFileDialog::new()
         .set_title("Choose a blueprint")
         .add_filter("Autobuild blueprint", &["cai", "CAI", "txt", "TXT"]) // Linux filters are case-sensitive
         .pick_file()
-        .await
-    else {
-        return Ok(None);
-    };
-    let (_, parts) = save::read_cai(file.path())?;
-    Ok(Some(Blueprint { source: file.path().to_string_lossy().into_owned(), name: file.file_name(), note: "", parts }))
+        .await;
+    file.map(|file| open_blueprint(file.path().to_path_buf())).transpose()
+}
+
+/// A blueprint file by its path, picked or dropped on the window.
+#[tauri::command]
+fn open_blueprint(path: PathBuf) -> Result<Blueprint, String> {
+    let (_, parts) = save::read_cai(&path)?;
+    let name = path.file_name().ok_or("this is not a blueprint file")?.to_string_lossy().into_owned();
+    Ok(Blueprint { source: path.to_string_lossy().into_owned(), name, note: "", parts })
 }
 
 #[tauri::command]
@@ -430,7 +434,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            pick_folder, scan, load_slot, pick_blueprint, builtin_blueprints, replace_entry, export_entry, check_update, install_update
+            pick_folder, scan, load_slot, pick_blueprint, open_blueprint, builtin_blueprints, replace_entry, export_entry, check_update, install_update
         ])
         .run(tauri::generate_context!())
         .expect("the app could not start");
