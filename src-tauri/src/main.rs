@@ -341,7 +341,7 @@ fn load_slot(slot: PathBuf) -> Result<Vec<Entry>, String> {
 async fn pick_blueprint() -> Result<Option<Blueprint>, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title("Choose a blueprint")
-        .add_filter("Autobuild blueprint", &["cai", "CAI"]) // Linux filters are case-sensitive
+        .add_filter("Autobuild blueprint", &["cai", "CAI", "txt", "TXT"]) // Linux filters are case-sensitive
         .pick_file()
         .await
     else {

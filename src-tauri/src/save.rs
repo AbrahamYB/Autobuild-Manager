@@ -1,10 +1,14 @@
 //! TotK Autobuild entries in a save slot: reading them, and replacing one with a .cai blueprint.
 
+use base64::Engine;
+use std::io::Read;
 use serde::Serialize;
 use std::{fs, path::Path, path::PathBuf};
 
 const ENTRIES: usize = 30;
 const CAI_LEN: usize = 6688;
+// Community downloads often append the picture's camera: where it stands and what it looks at, two vec3.
+const CAI_CAMERA_LEN: usize = CAI_LEN + 24;
 const PART_LEN: usize = 280;
 const MAX_FAVORITES: usize = 8;
 // Field keys of the game's GameDataList (AutoBuilder.Draft.Content.*).
@@ -97,7 +101,7 @@ fn blueprint_offsets(data: &[u8]) -> Result<Vec<Option<usize>>, String> {
 
 /// Part names of a blueprint, counted, in order of first appearance. `Ok(empty)` is an unused entry.
 pub fn parts(cai: &[u8]) -> Result<Vec<Part>, String> {
-    if cai.len() != CAI_LEN {
+    if cai.len() != CAI_LEN && cai.len() != CAI_CAMERA_LEN {
         return Err(format!("a blueprint is {CAI_LEN} bytes, this is {}", cai.len()));
     }
     if &cai[..6] != b"CmbAct" || cai[8] != 2 {
@@ -139,6 +143,13 @@ pub fn parts(cai: &[u8]) -> Result<Vec<Part>, String> {
 /// A camera for the list picture, shaped like the game's own: in front of and above the build, looking at its
 /// origin, far enough for its bounding box. Without one that fits, the game draws an empty picture.
 fn camera(cai: &[u8]) -> ([f32; 3], [f32; 3]) {
+    if let Some(stored) = cai.get(CAI_LEN..CAI_CAMERA_LEN) {
+        let v: Vec<f32> = stored.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+        let (eye, aim) = ([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
+        if v.iter().all(|n| n.is_finite()) && eye != aim {
+            return (eye, aim);
+        }
+    }
     let bound = |k: usize| f32::from_le_bytes(cai[6144 + 4 * k..6148 + 4 * k].try_into().unwrap());
     let diagonal = (0..3).map(|k| (bound(k + 3) - bound(k)).powi(2)).sum::<f32>().sqrt();
     // The game's own entries stand 6 to 11 diagonals away, about 22 degrees up.
@@ -148,18 +159,37 @@ fn camera(cai: &[u8]) -> ([f32; 3], [f32; 3]) {
     (at(distance), at(distance - 6.0))
 }
 
-/// A blueprint file the user wants to import: it must hold at least one part.
+/// A blueprint file the user wants to import: a `.cai`, or the `.txt` export of a build site. It must hold at least
+/// one part.
 pub fn read_cai(path: &Path) -> Result<(Vec<u8>, Vec<Part>), String> {
     let size = fs::metadata(path).map_err(|e| e.to_string())?.len();
-    if size != CAI_LEN as u64 {
-        return Err(format!("a .cai file is {CAI_LEN} bytes, this one is {size}"));
+    if size > 4 << 20 {
+        return Err("this file is far too large to be a blueprint".into());
     }
-    let data = fs::read(path).map_err(|e| e.to_string())?;
+    let mut data = fs::read(path).map_err(|e| e.to_string())?;
+    if !data.starts_with(b"CmbAct") {
+        data = from_export(&data)?;
+    }
     let list = parts(&data)?;
     if list.is_empty() {
         return Err("this blueprint has no parts".into());
     }
     Ok((data, list))
+}
+
+/// The blueprint inside a `.txt` export: JSON with the gzipped blueprint in Base64.
+fn from_export(text: &[u8]) -> Result<Vec<u8>, String> {
+    let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text);
+    let json: serde_json::Value = serde_json::from_slice(text).map_err(|_| "this is not a blueprint file")?;
+    let packed = json["combinedActorInfoBase64"].as_str().ok_or("this file holds no blueprint")?;
+    let packed = base64::engine::general_purpose::STANDARD.decode(packed).map_err(|_| "the blueprint is damaged")?;
+    let mut cai = Vec::new();
+    // one byte past the longest blueprint is enough to refuse anything bigger
+    flate2::read::GzDecoder::new(&packed[..])
+        .take(CAI_CAMERA_LEN as u64 + 1)
+        .read_to_end(&mut cai)
+        .map_err(|_| "the blueprint is damaged")?;
+    Ok(cai)
 }
 
 fn load(slot: &Path, name: &str) -> Result<Vec<u8>, String> {
@@ -255,7 +285,7 @@ pub fn replace(
         bits |= 1 << index;
     }
     progress[favorite_at + 4..favorite_at + 8].copy_from_slice(&bits.to_le_bytes());
-    progress[at..at + CAI_LEN].copy_from_slice(cai);
+    progress[at..at + CAI_LEN].copy_from_slice(&cai[..CAI_LEN]);
     let (eye, aim) = camera(cai);
     for (array_at, point) in [(eye_at, eye), (aim_at, aim)] {
         let at = array_at + 4 + index * 12;
@@ -445,6 +475,47 @@ mod tests {
         assert_eq!(read_cai(&file).unwrap().0, build);
         assert!(export(&slot, ENTRIES).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn imports_community_downloads() {
+        let root = temp("community");
+        let slot = make_slot(&root, 0);
+        let build = blueprint(&["Fan"]);
+        let view = [1.0f32, 20.0, 30.0, 1.0, 18.0, 24.0].map(f32::to_le_bytes).concat();
+        let long = [build.clone(), view.clone()].concat();
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        std::io::Write::write_all(&mut gzip, &build).unwrap();
+        let packed = base64::engine::general_purpose::STANDARD.encode(gzip.finish().unwrap());
+        let export = format!("\u{feff}{{\"combinedActorInfoBase64\":\"{packed}\",\"parts\":[]}}");
+        for (name, data) in [("long.cai", &long[..]), ("export.txt", export.as_bytes())] {
+            fs::write(root.join(name), data).unwrap();
+            assert_eq!(read_cai(&root.join(name)).unwrap().1[0].name, "Fan", "{name}");
+        }
+
+        replace(&slot, 2, &long, false, -1, &root.join("b"), 1).unwrap();
+        assert_eq!(super::export(&slot, 2).unwrap(), build);
+        let progress = fs::read(slot.join(PROGRESS)).unwrap();
+        let at = array(&progress, EYE, ENTRIES * 12).unwrap() + 4 + 2 * 12;
+        assert_eq!(progress[at..at + 12], view[..12], "the file's own camera is kept");
+
+        for bad in ["hello", "{}", "{\"combinedActorInfoBase64\":\"H4sIAAAA\"}"] {
+            fs::write(root.join("bad.txt"), bad).unwrap();
+            assert!(read_cai(&root.join("bad.txt")).is_err(), "{bad}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Reads every file in the folder TOTK_BUILDS names, to check real downloads.
+    #[test]
+    fn real_builds() {
+        let Ok(folder) = std::env::var("TOTK_BUILDS") else { return };
+        for file in fs::read_dir(folder).unwrap() {
+            let path = file.unwrap().path();
+            let (data, parts) = read_cai(&path).unwrap_or_else(|why| panic!("{path:?}: {why}"));
+            let parts: Vec<_> = parts.iter().map(|p| format!("{}x{}", p.count, p.name)).collect();
+            println!("{path:?} {} bytes, camera {:?}: {}", data.len(), camera(&data), parts.join(" "));
+        }
     }
 
     #[test]
