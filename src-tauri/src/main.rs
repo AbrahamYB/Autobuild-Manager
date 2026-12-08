@@ -13,6 +13,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 #[derive(Serialize)]
 struct Found {
@@ -334,7 +335,7 @@ fn blueprint_bytes(source: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Held while a save is being written, so two imports cannot interleave.
+/// Held while a save is being written, so two imports cannot interleave and an update cannot restart mid-write.
 static WRITING: Mutex<()> = Mutex::new(());
 
 fn writing() -> MutexGuard<'static, ()> {
@@ -363,6 +364,30 @@ fn replace_entry(slot: PathBuf, index: usize, blueprint: String, favorite: bool)
     first.ok_or_else(|| "no save to change".into())
 }
 
+/// Only the installed forms can replace themselves: the Windows program and the Linux AppImage, not a source build.
+async fn newer_release(app: &tauri::AppHandle) -> Result<Option<Update>, String> {
+    if cfg!(debug_assertions) || !(cfg!(windows) || std::env::var_os("APPIMAGE").is_some()) {
+        return Ok(None);
+    }
+    app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())
+}
+
+/// The version of a newer release, if there is one.
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    Ok(newer_release(&app).await?.map(|update| update.version))
+}
+
+/// Downloads the newer release, checks its signature, puts it in place of this one and starts it.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let update = newer_release(&app).await?.ok_or("this is already the newest version")?;
+    let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    let _writing = writing();
+    update.install(bytes).map_err(|e| e.to_string())?;
+    app.restart()
+}
+
 fn main() {
     // With NVIDIA's driver WebKitGTK's DMA-BUF renderer leaves the window blank. Set before any thread starts.
     #[cfg(target_os = "linux")]
@@ -370,7 +395,10 @@ fn main() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![pick_folder, scan, load_slot, pick_blueprint, builtin_blueprints, replace_entry])
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            pick_folder, scan, load_slot, pick_blueprint, builtin_blueprints, replace_entry, check_update, install_update
+        ])
         .run(tauri::generate_context!())
         .expect("the app could not start");
 }

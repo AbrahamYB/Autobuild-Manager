@@ -1,6 +1,6 @@
 [package]
 name = "totk-autobuild-manager"
-version = "1.0.0"
+version = "1.1.0"
 description = "Import Autobuild blueprints into Tears of the Kingdom saves"
 edition = "2021"
 license = "MIT"
@@ -12,4 +12,6 @@ tauri-build = { version = "2", features = [] }
 base64 = "0.22"
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tauri = { version = "2", features = [] }
+tauri-plugin-updater = "2"

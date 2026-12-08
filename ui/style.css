@@ -1,6 +1,7 @@
 :root { color-scheme: dark; --bg: #101614; --panel: #18211e; --line: #2b3a35; --text: #e8efec; --dim: #94a8a0; --gold: #e8c440; }
 * { box-sizing: border-box; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+#update { margin-left: auto; }
 header { display: flex; gap: 12px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 #group { min-width: 0; max-width: 460px; }
 #path { min-width: 0; color: var(--dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

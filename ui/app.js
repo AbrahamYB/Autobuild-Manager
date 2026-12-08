@@ -228,3 +228,20 @@ $("confirm").addEventListener("close", async () => {
 let remembered = null;
 try { remembered = localStorage.getItem("folder"); } catch {}
 if (remembered) openFolder(remembered).catch((error) => say(String(error), true));
+
+invoke("check_update").then((version) => {
+  if (!version) return;
+  $("update").textContent = `Update to ${version} and restart`;
+  $("update").hidden = false;
+}).catch(() => {}); // offline: the app works without it
+
+$("update").addEventListener("click", async () => {
+  $("update").disabled = true;
+  say("Downloading the update…");
+  try {
+    await invoke("install_update");
+  } catch (error) {
+    $("update").disabled = false;
+    say(`The update failed: ${error}`, true);
+  }
+});
